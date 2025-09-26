@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>一か八か🎲</title>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+body{margin:0;padding:20px;background:linear-gradient(180deg,#061017,#081219);font-family:'Press Start 2P', monospace;color:#fff;}
+h1{text-align:center;font-size:36px;margin-bottom:20px;text-shadow:0 0 8px #fff;}
+#setupPanel,#gamePanel{max-width:900px;margin:0 auto;}
+#setupPanel input{width:60px;padding:6px;border-radius:6px;border:none;text-align:center;}
+#setupPanel button{padding:8px 16px;border-radius:8px;background:#f39c12;color:#111;font-weight:bold;cursor:pointer;border:none;}
+.players{margin-top:20px;display:flex;flex-wrap:wrap;gap:10px;}
+.player-card{flex:1 1 200px;background:#1c1c1c;border:2px solid #444;border-radius:12px;padding:10px;transition:transform 0.3s;}
+.player-card.highlight{border-color:#f1c40f;transform:scale(1.05);}
+.player-card div{margin:6px 0;font-size:14px;line-height:1.6;}
+.dice{padding:10px;margin:5px;border-radius:10px;background:#222;text-align:center;font-weight:bold;transition:transform 0.3s;}
+button{padding:8px 12px;margin:4px;border-radius:6px;border:none;background:#3498db;color:white;font-weight:bold;cursor:pointer;transition:0.2s;}
+button.card{background:#9b59b6;}
+button:hover{transform:scale(1.05);}
+#message{margin:15px 0;font-size:18px;text-align:center;min-height:50px;}
+#dice-status{white-space:pre-line;margin-top:10px;font-size:14px;}
+.action-panel{margin-top:15px;border-top:2px solid #444;padding-top:10px;}
+#nextRoundBtn{display:none;padding:10px 16px;border-radius:8px;background:#27ae60;color:#fff;font-weight:bold;cursor:pointer;margin-top:10px;}
+#roundDisplay{position:absolute;top:20px;right:20px;font-size:16px;color:#f1c40f;}
+.round-result{background:#111;border:2px solid #444;border-radius:10px;padding:10px;margin-top:15px;white-space:pre-line;}
+</style>
+</head>
+<body>
+<h1>一か八か🎲</h1>
+<div id="roundDisplay"></div>
+
+<div id="setupPanel">
+  <label>人数(2〜6):</label>
+  <input type="number" id="playerCount" min="2" max="6" value="2">
+  <button id="startBtn">スタート</button>
+</div>
+
+<div id="gamePanel" style="display:none;">
+  <div class="players" id="players"></div>
+
+  <div class="action-panel">
+    <button id="actionProb">確率を+10%</button>
+    <button id="actionBet">掛け金+10</button>
+    <button class="card" id="actionCard">カードを引く</button>
+  </div>
+
+  <div id="dice-status"></div>
+  <div id="message"></div>
+  <div id="roundResult" class="round-result" style="display:none;"></div>
+  <button id="nextRoundBtn">次のラウンドへ</button>
+</div>
+
+<script>
+let players=[], dice=[], round=1, turn=1, currentPlayer=0;
+const TOTAL_ROUNDS=3, TURNS_PER_ROUND=3;
+const CARDS=[
+  {id:'+10',desc:'+10ポイント',apply:p=>{p.points+=10;animateMessage(`${p.name} はカードで+10ポイント`);}},
+  {id:'dup',desc:'ダイス複製',apply:p=>{if(dice.length>0){let d=dice[Math.floor(Math.random()*dice.length)]; dice.push({p1:d.p1,frozen:true});animateMessage(`${p.name} はダイスを複製`);updateDisplay();}}}, 
+  {id:'+acts',desc:'行動3回',apply:p=>{p.actionsLeft=Math.max(p.actionsLeft,3);animateMessage(`${p.name} は行動回数3回に`);}},
+  {id:'skip',desc:'ターンスキップ',apply:p=>{p.actionsLeft=0;animateMessage(`${p.name} はターンをスキップ`);}},
+  {id:'rev',desc:'逆選択',apply:p=>{p.choice=p.choice===1?8:1;animateMessage(`${p.name} の出目が逆になった→${p.choice}`);}}
+];
+
+const startBtn=document.getElementById('startBtn');
+const actionProb=document.getElementById('actionProb');
+const actionBet=document.getElementById('actionBet');
+const actionCard=document.getElementById('actionCard');
+const nextRoundBtn=document.getElementById('nextRoundBtn');
+const roundDisplay=document.getElementById('roundDisplay');
+const roundResult=document.getElementById('roundResult');
+
+startBtn.addEventListener('click',()=>{
+  const count=Math.min(6,Math.max(2,parseInt(document.getElementById('playerCount').value)));
+  players=[];
+  for(let i=0;i<count;i++) players.push({id:i+1,name:`プレイヤー${i+1}`,points:50,bet:10,choice:null,actionsLeft:1});
+
+  // 半々でランダム選択
+  let half=Math.floor(count/2), rest=count-half;
+  let arr=Array(half).fill(1).concat(Array(rest).fill(8));
+  arr.sort(()=>Math.random()-0.5);
+  players.forEach((p,i)=>p.choice=arr[i]);
+
+  dice=[{p1:0.5,frozen:false}];
+  round=1; turn=1; currentPlayer=0;
+  document.getElementById('setupPanel').style.display='none';
+  document.getElementById('gamePanel').style.display='block';
+  animateMessage(`ラウンド1開始`);
+  updateDisplay();
+});
+
+function updateDisplay(){
+  const div=document.getElementById('players'); div.innerHTML="";
+  const colors=["#ffe4b5","#add8e6","#90ee90","#f08080","#dda0dd"];
+  players.forEach((p,idx)=>{
+    const el=document.createElement('div'); el.className="player-card"+(currentPlayer===idx?" highlight":"");
+    el.innerHTML=
+      `<div style="color:${colors[0]}">プレイヤー${p.id}</div>`+
+      `<div style="color:${colors[1]}">・自分の所持ポイント: ${p.points}ポイント</div>`+
+      `<div style="color:${colors[2]}">・掛け金: ${p.bet}ポイント</div>`+
+      `<div style="color:${colors[3]}">・${p.choice} が出ると勝ち</div>`+
+      `<div style="color:${colors[4]}">・あと ${p.actionsLeft} 回行動できます</div>`;
+    div.appendChild(el);
+  });
+
+  roundDisplay.innerText=`ラウンド ${round} ・ ターン ${turn}`;
+
+  let diceStatus="";
+  dice.forEach((d,i)=>diceStatus+=`ダイス${i+1} → 1:${Math.round(d.p1*100)}% 8:${Math.round((1-d.p1)*100)}%\n`);
+  document.getElementById('dice-status').innerText=diceStatus;
+}
+
+function animateMessage(msg){
+  const m=document.getElementById('message');
+  m.style.opacity=0; m.innerText=msg;
+  let op=0; let step=0.05;
+  const fade=setInterval(()=>{op+=step; m.style.opacity=op; if(op>=1) clearInterval(fade);},30);
+}
+
+function actionUsed(){ 
+  const p=players[currentPlayer];
+  if(p.actionsLeft>0) p.actionsLeft--;
+    if(p.actionsLeft<0) p.actionsLeft = 0;
+  updateDisplay();
+  if(p.actionsLeft===0) nextTurn();
+}
+
+actionProb.addEventListener('click',()=>{
+  const p=players[currentPlayer];
+  if(p.actionsLeft<=0) return;
+  dice.forEach(d=>{ 
+    if(!d.frozen){ 
+      if(p.choice===1) d.p1=Math.min(1,d.p1+0.1); 
+      else d.p1=Math.max(0,d.p1-0.1);
+    } 
+  });
+  animateMessage(`${p.name} は出目の確率を+10%`);
+  actionUsed();
+});
+
+actionBet.addEventListener('click',()=>{
+  const p=players[currentPlayer];
+  if(p.actionsLeft<=0 || p.points<10) return;
+  p.bet+=10; p.points-=10;
+  animateMessage(`${p.name} は掛け金+10`);
+  actionUsed();
+});
+
+actionCard.addEventListener('click',()=>{
+  const p=players[currentPlayer];
+  if(p.actionsLeft<=0) return;
+  const card=CARDS[Math.floor(Math.random()*CARDS.length)];
+  animateMessage(`${p.name} はカードを引いた: ${card.desc}`);
+  card.apply(p);
+  actionUsed();
+});
+
+function nextTurn(){
+  currentPlayer=(currentPlayer+1)%players.length;
+  if(currentPlayer===0){
+    turn++;
+    players.forEach(p=>{p.actionsLeft=1;}); // ターンリセット
+    if(turn>TURNS_PER_ROUND){
+      rollDiceRound();
+      return;
+    }
+  }
+  updateDisplay();
+}
+
+function rollDiceRound(){
+  const results=[]; 
+  let idx=0;
+  roundResult.style.display="none"; 
+  document.getElementById('nextRoundBtn').style.display='none';
+
+  function rollNext(){
+    if(idx>=dice.length){
+      showRoundResult(results);
+      return;
+    }
+    const d=dice[idx]; 
+    let count=0;
+    function rollAnim(){
+      const outcome=Math.random()<d.p1?1:8;
+      animateMessage(`サイコロ${idx+1} を振っている… ${outcome}`);
+      count++;
+      if(count<10) setTimeout(rollAnim,80);
+      else { results.push(Math.random()<d.p1?1:8); idx++; setTimeout(rollNext,300); }
+    }
+    rollAnim();
+  }
+  rollNext();
+}
+
+function showRoundResult(results){
+  // サイコロ振るメッセージを消す
+  document.getElementById('message').innerText = "";
+
+  let msg="ラウンド結果:\n";
+  results.forEach((r,i)=>msg+=`ダイス${i+1} → ${r}\n`);
+  msg+="------------------------\n";
+  players.forEach(p=>{
+    const cnt=results.filter(r=>r===p.choice).length;
+    const gained=(cnt+1)*p.bet;
+    p.points+=gained;
+    msg+=`プレイヤー${p.id} → ${gained}ポイント獲得\n`;
+  });
+  msg+="------------------------\n";
+  const sorted=[...players].sort((a,b)=>b.points-a.points);
+  sorted.forEach((p,i)=>msg+=`${i+1}位: プレイヤー${p.id} : ${p.points}ポイント\n`);
+  roundResult.innerText=msg;
+  roundResult.style.display="block";
+
+  if(round >= 5){
+    // ゲーム終了処理
+    nextRoundBtn.style.display="none";
+    animateMessage("ゲーム終了！最終結果を確認してください");
+  } else {
+    document.getElementById('nextRoundBtn').style.display="inline-block";
+  }
+
+  updateDisplay();
+}
+
+nextRoundBtn.addEventListener('click',()=>{
+  roundResult.style.display="none"; 
+  nextRoundBtn.style.display="none";
+  round++; 
+  turn=1; 
+  currentPlayer=0;
+  dice=[{p1:0.5,frozen:false}];
+  players.forEach(p=>{
+    p.bet=10;
+    p.actionsLeft=1;
+  });
+  // 半々でランダム選択
+  let half=Math.floor(players.length/2), rest=players.length-half;
+  let arr=Array(half).fill(1).concat(Array(rest).fill(8)); 
+  arr.sort(()=>Math.random()-0.5);
+  players.forEach((p,i)=>p.choice=arr[i]);
+  animateMessage(`ラウンド${round}開始`);
+  updateDisplay();
+});
+
+</script>
+</body>
+</html>
+
